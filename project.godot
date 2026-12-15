@@ -1,0 +1,25 @@
+; Siphonophore • Godot 4.8
+config_version=5
+
+[application]
+config/name="Siphonophore"
+run/main_scene="res://game/pond.tscn"
+config/features=PackedStringArray("4.8", "GL Compatibility")
+config/icon="res://art/icon.svg"
+boot_splash/bg_color=Color(0.006, 0.055, 0.10, 1)
+boot_splash/show_image=false
+
+[display]
+window/size/viewport_width=1440
+window/size/viewport_height=900
+window/size/window_width_override=1280
+window/size/window_height_override=800
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.006,0.055,0.10,1)
+textures/default_filters/use_nearest_mipmap_filter=false
