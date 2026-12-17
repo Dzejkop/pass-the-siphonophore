@@ -1,0 +1,8 @@
+FROM nginx:1.27-alpine
+
+ENV BACKEND_HOST=pass-the-siphonophore-server.internal:9080
+
+COPY docker/nginx.conf /etc/nginx/templates/default.conf.template
+COPY build/web/ /usr/share/nginx/html/
+
+EXPOSE 8080

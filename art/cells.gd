@@ -292,7 +292,9 @@ func _plane(plane: int):
 		var p: Dictionary = s.players[id]
 		if p.z != plane:
 			continue
-		var last := _cell(id, p, 0, view.PALETTE[(id - 1) % 6])
+		var is_flare: bool = p.get("role", "thruster") == "flare"
+		var tint: Color = view.FLARE_TINT if (s.has("puzzle") and is_flare) else view.PALETTE[(id - 1) % 6]
+		var last := _cell(id, p, 0, tint)
 		var group: Array[Cell] = [last]
 		for i in p.tail:
 			var part := _segment(i, last.id)

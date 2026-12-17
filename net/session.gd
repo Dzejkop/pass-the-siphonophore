@@ -6,16 +6,18 @@ signal player_joined(id: int)
 signal player_left(id: int)
 signal input_received(id: int, command: Dictionary)
 signal state_received(state: Dictionary)
+signal pond_packet_received(packet: Dictionary)
 signal reset_session()
 
 # Bump this for incompatible snapshots, inputs or level changes.
-const BUILD := "siphonophore_4"
+const BUILD := "siphonophore_5"
 const DEFAULT_URL := "ws://127.0.0.1:9080"
 const TIMEOUT_MS := 8000
 const MAX_FRAME := 256 * 1024
 
 var local_id: int = 1
 var role: String = "solo"
+var player_role: String = "thruster"
 var code: String = ""
 var status: String = ""
 
@@ -26,6 +28,23 @@ var _started := 0
 
 func host_room(url: String = DEFAULT_URL) -> void:
 	_connect_room(url, "HOST " + BUILD)
+
+
+func join_pond(url: String = "") -> void:
+	var target := url.strip_edges() if not url.strip_edges().is_empty() else default_pond_url()
+	_connect_room(target, "POND_JOIN " + BUILD)
+
+
+static func default_pond_url() -> String:
+	if OS.has_feature("web"):
+		var proto: String = str(JavaScriptBridge.eval("window.location.protocol"))
+		var host: String = str(JavaScriptBridge.eval("window.location.host"))
+		if not host.is_empty() and host != "null":
+			if host.ends_with(":9176"):
+				return "ws://127.0.0.1:9080"
+			var ws_proto := "wss://" if proto == "https:" else "ws://"
+			return ws_proto + host + "/ws"
+	return DEFAULT_URL
 
 
 func join_room(url: String, room: String) -> void:
@@ -41,7 +60,7 @@ func leave() -> void:
 
 
 func send_input(command: Dictionary) -> void:
-	if role == "guest":
+	if role == "guest" or role == "pond":
 		_send(command)
 
 
@@ -103,6 +122,12 @@ func _control(text: String) -> void:
 		local_id = fields[2].to_int()
 		role = "host" if local_id == 1 else "guest"
 		status = "Room " + code
+	elif fields.size() == 3 and fields[0] == "POND" and role == "connecting":
+		local_id = fields[1].to_int()
+		player_role = fields[2]
+		code = "LIVE"
+		role = "pond"
+		status = "Connected (%s)" % player_role
 	elif fields.size() == 2 and role == "host":
 		if fields[0] == "JOIN":
 			player_joined.emit(fields[1].to_int())
@@ -120,9 +145,17 @@ func _receive(packet: PackedByteArray) -> void:
 		var state: Variant = bytes_to_var(packet)
 		if state is Dictionary:
 			state_received.emit(state)
+	elif role == "pond" and packet.size() >= 4:
+		var msg: Variant = bytes_to_var(packet)
+		if msg is Dictionary:
+			pond_packet_received.emit(msg)
 
 
 func _valid_input(cmd: Dictionary) -> bool:
+	return valid_input(cmd)
+
+
+static func valid_input(cmd: Dictionary) -> bool:
 	for key in ["press", "target", "flash", "depth", "recall"]:
 		if not cmd.get(key) is int or cmd[key] < -2147483648 or cmd[key] > 2147483647:
 			return false
@@ -134,7 +167,7 @@ func _valid_input(cmd: Dictionary) -> bool:
 
 
 func _end(message: String) -> void:
-	var active := role == "host" or role == "guest"
+	var active := role == "host" or role == "guest" or role == "pond"
 	if _socket != null and _socket.get_ready_state() == WebSocketPeer.STATE_OPEN:
 		_socket.close()
 	_socket = null
