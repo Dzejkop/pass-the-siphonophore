@@ -3,6 +3,7 @@ extends Control
 const BASE = preload("res://fonts/Manrope.ttf")
 const ICE = Color("edfdff")
 const MINT = Color("6df7e6")
+const GOLD = Color("ffd66b")
 const FAINT = Color("b6d3e1")
 const GLASS = Color("021326ad")
 const HAIR = Color("b1fafa28")
@@ -195,18 +196,23 @@ func show_panel(which: String):
 		guide_depth.size.x = 159
 		guide_depth.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		var actions = [
-			["W A S D", "Swim. Release to glide. Reverse to brake."],
-			["Q  /  E", "Rise or dive. Scrolling works too."],
-			["Space", "Tap to flash. Hold to glow."],
-			["Click", "Toggle a segment on your plane."],
-			["Drag", "Pull free. Drop in the glow to attach."],
+			["W A S D", "Swim. Push the relic into the glowing ring."],
+			["Space", "Tap to ping. Hold to glow and signal allies."],
+			["Thruster", "Strong push, tight vision. Follow Flare pings."],
+			["Flare", "Wide view of the pond, weak push. Guide the swarm."],
+			["Click / Drag", "Toggle or carry loose Lantern and Echo cells."],
 			["R", "Whistle back nearby, inactive segments."],
 			["Shift", "Hold to watch your cells up close."]
 		]
 		for i in actions.size():
 			_label(Vector2(41, 106 + i * 39), actions[i][0], 18, MINT, true)
 			_label(Vector2(171, 106 + i * 39), actions[i][1], 17)
-		_label(Vector2(41, 389), "Anyone can pick up a detached segment.", 16, FAINT)
+		_label(
+			Vector2(41, 389),
+			"Solo tip: press Tab to switch between Thruster and Flare." if game.session.role == "solo" else "Work together: rotate the relic to fit through the reef gates.",
+			16,
+			FAINT
+		)
 		if game.session.role == "solo":
 			_btn(
 				cards,
@@ -222,17 +228,29 @@ func show_panel(which: String):
 	else:
 		var net = game.session
 		if net.role in ["solo", "connecting"]:
-			_label(Vector2(41, 98), "Local relay address", 16, MINT, true)
-			address = _field(Vector2(40, 130), 540, "ws://127.0.0.1:9080")
-			address.text = net.DEFAULT_URL
-			_btn(cards, Rect2(40, 204, 540, 46), "Host room", func(): game.host_room(address.text), true)
-			entry = _field(Vector2(40, 270), 307, "Five-letter code")
+			_label(Vector2(41, 92), "Server / relay address", 16, MINT, true)
+			address = _field(Vector2(40, 120), 540, "ws://127.0.0.1:9080")
+			address.text = net.default_pond_url()
+			_btn(cards, Rect2(40, 182, 540, 46), "Join live pond", func(): net.join_pond(address.text), true)
+			_btn(cards, Rect2(40, 238, 260, 44), "Host private room", func(): game.host_room(address.text))
+			entry = _field(Vector2(314, 238), 152, "Code")
 			entry.max_length = 5
 			var join = func(): net.join_room(address.text, entry.text)
 			entry.text_submitted.connect(func(_s): join.call())
-			_btn(cards, Rect2(362, 270, 218, 48), "Join room", join)
-			var msg = _label(Vector2(41, 343), "", 16, FAINT)
+			_btn(cards, Rect2(476, 238, 104, 44), "Join", join)
+			var msg = _label(Vector2(41, 312), "", 16, FAINT)
 			msg.name = "Status"
+		elif net.role == "pond":
+			_label(Vector2(41, 105), "LIVE POND", 15, MINT, true)
+			_label(Vector2(39, 137), net.player_role.to_upper(), 44, GOLD if net.player_role == "flare" else MINT, true)
+			_label(
+				Vector2(41, 224),
+				"Connected to the shared colony pond.\nUse Space to glow and coordinate with other swimmers.",
+				18,
+				FAINT
+			)
+			_btn(cards, Rect2(40, 330, 245, 48), "Disconnect", net.leave)
+			_btn(cards, Rect2(301, 330, 278, 48), "Resume", func(): show_panel(""), true)
 		else:
 			_label(Vector2(41, 105), "ROOM CODE", 15, MINT, true)
 			_label(Vector2(39, 137), net.code, 52, ICE, true)
@@ -281,6 +299,10 @@ func refresh(s: Dictionary, id: int):
 func _draw():
 	if not game or not game.started or panel != "":
 		return
+	var s: Dictionary = game.sim.state
+	if s.has("puzzle"):
+		_draw_puzzle_hud(s)
+		return
 	# Match the three planes spatially. The guide names the active one.
 	var mid := Vector2(size.x - 54., size.y * .5)
 	draw_style_box(_box(Color("02132b63"), HAIR, 19), Rect2(mid - Vector2(19, 52), Vector2(38, 104)))
@@ -291,3 +313,32 @@ func _draw():
 			draw_circle(pt, 11., Color(MINT, .14))
 			draw_circle(pt, 9., MINT, false, 1.4, true)
 		draw_circle(pt, 4.5 if i == z else 3., MINT if i == z else FAINT, true, -1., true)
+
+
+func _draw_puzzle_hud(s: Dictionary):
+	var puz: Dictionary = s.puzzle
+	var me: Dictionary = s.players.get(game.session.local_id, {})
+	var is_flare: bool = me.get("role", "thruster") == "flare"
+	var accent: Color = GOLD if is_flare else MINT
+	var role_name := "FLARE" if is_flare else "THRUSTER"
+	var role_hint := "Wide vision · Space to guide" if is_flare else "Strong push · Follow Flare pings"
+
+	var remaining := maxf(0.0, float(puz.duration) - float(puz.elapsed))
+	var mins := int(remaining) / 60
+	var secs := int(remaining) % 60
+	var meta := "Puzzle #%d  ·  %d online  ·  %02d:%02d" % [int(puz.id), s.players.size(), mins, secs]
+
+	var box_rect := Rect2(26, 26, 332, 74)
+	draw_style_box(_box(GLASS, HAIR, 18), box_rect)
+	draw_circle(Vector2(48, 50), 6.0, accent, true, -1.0, true)
+	draw_string(bold, Vector2(64, 56), role_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, accent)
+	draw_string(medium, Vector2(160, 56), role_hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, FAINT)
+	draw_string(medium, Vector2(42, 84), meta, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ICE)
+
+	if puz.get("solved", false):
+		var banner := Rect2(size.x * 0.5 - 220.0, 28.0, 440.0, 62.0)
+		draw_style_box(_box(Color("0a2834e0"), GOLD, 22), banner)
+		var title := "PUZZLE #%d SOLVED!" % int(puz.id)
+		var sub := "Next puzzle in %ds" % ceili(float(puz.get("reset_timer", 0.0)))
+		draw_string(bold, Vector2(banner.position.x, 56), title, HORIZONTAL_ALIGNMENT_CENTER, banner.size.x, 20, GOLD)
+		draw_string(medium, Vector2(banner.position.x, 78), sub, HORIZONTAL_ALIGNMENT_CENTER, banner.size.x, 14, ICE)

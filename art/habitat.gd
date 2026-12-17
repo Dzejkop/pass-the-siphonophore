@@ -2,15 +2,23 @@ extends Node3D
 ## Orthographic stage. Logical world Y runs down toward the seabed.
 ## Each cell surface is lit in camera space while its contents circulate.
 const Segments = preload("res://sim/segments.gd")
+const Puzzle = preload("res://sim/puzzle.gd")
 const PALETTE = [
 	Color("20e2dc"), Color("fb697a"), Color("8d96ff"), Color("aff378"), Color("fba86f"), Color("ec7cff")
 ]
+const FLARE_TINT = Color("ffd25a")
 const LANTERN = Color("ff9b19")
 const ECHO = Color("ac64ff")
 const TISSUE = preload("tissue.png")
 const BENTHIC = preload("colony.gdshader")
+const RELIC_SHADER = preload("relic.gdshader")
+const GOAL_SHADER = preload("goal.gdshader")
 var camera := Camera3D.new()
 var bed := MeshInstance3D.new()
+var goal_mesh := MeshInstance3D.new()
+var goal_mat := ShaderMaterial.new()
+var relic_mesh := MeshInstance3D.new()
+var relic_mat := ShaderMaterial.new()
 var ocean := ShaderMaterial.new()
 var pool: Array[MeshInstance3D] = []
 var used := 0
@@ -25,6 +33,7 @@ var _magnification := 4.38
 var span := Vector2(1440, 900)
 var current := preload("current.gd").new()
 var drift := preload("drift.gd").new()
+var puzzle_view := preload("puzzle_view.gd").new()
 var cells := preload("cells.gd").new()
 var hover := 0
 var state := {}
@@ -52,7 +61,24 @@ func _ready():
 	ocean.set_shader_parameter("currents", current.texture)
 	bed.material_override = ocean
 	add_child(bed)
+	goal_mesh.mesh = quad
+	goal_mat.shader = GOAL_SHADER
+	goal_mat.set_shader_parameter("tissue", TISSUE)
+	goal_mat.render_priority = -40
+	goal_mesh.material_override = goal_mat
+	goal_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	goal_mesh.visible = false
+	add_child(goal_mesh)
+	relic_mesh.mesh = quad
+	relic_mat.shader = RELIC_SHADER
+	relic_mat.set_shader_parameter("tissue", TISSUE)
+	relic_mat.render_priority = -5
+	relic_mesh.material_override = relic_mat
+	relic_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	relic_mesh.visible = false
+	add_child(relic_mesh)
 	add_child(drift)
+	add_child(puzzle_view)
 	add_child(cells)
 	# The focus pass needs a new mip pyramid after the glass is drawn.
 	plate.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
@@ -131,7 +157,10 @@ func _prepare(s: Dictionary, p: Dictionary, dt: float):
 	# on the swimmer if a segment gets left behind or is being recalled.
 	_travel = move_toward(_travel, 1. if inspecting else 0., dt * 1.55)
 	closeup = smoothstep(0., 1., _travel)
-	_wide = lerpf(_wide, 1.37 - .042 * speed, 1. - exp(-dt * 2.4))
+	var base_wide := 1.37
+	if s.has("puzzle"):
+		base_wide = 0.56 if p.get("role", Puzzle.ROLE_THRUSTER) == Puzzle.ROLE_FLARE else 1.46
+	_wide = lerpf(_wide, base_wide - .042 * speed, 1. - exp(-dt * 2.4))
 	var frame := Rect2(p.pos, Vector2.ZERO)
 	for id in p.tail:
 		var relative: Vector2 = s.segments[id].pos - p.pos
@@ -184,6 +213,86 @@ func _draw_reef():
 			_rock(at + Vector2.from_angle(angle) * .78 * rock.z, extent, shade, angle, angle * .01)
 
 
+func _draw_puzzle():
+	if not state.has("puzzle") or state.puzzle.is_empty():
+		goal_mesh.visible = false
+		relic_mesh.visible = false
+		return
+	var puz: Dictionary = state.puzzle
+	var wr: float = float(puz.get("wall_radius", 28.0))
+	var wall_idx := 0
+	for w: Vector4 in puz.walls:
+		var a := Vector2(w.x, w.y)
+		var b := Vector2(w.z, w.w)
+		var seg := b - a
+		var length := seg.length()
+		var perp := Vector2(-seg.y, seg.x) / maxf(length, 1.0)
+		var steps := maxi(3, ceili(length / (wr * 1.25)) + 1)
+		for i in steps:
+			var base_t := float(i) / float(steps - 1)
+			var h := float(wall_idx * 47 + i * 23) + float(puz.get("id", 1)) * 7.3
+			# Irregular spacing & organic lateral stagger so ridges look grown, not lined up.
+			var t := clampf(base_t + (0.0 if (i == 0 or i == steps - 1) else sin(h * 1.73) * 0.035), 0.0, 1.0)
+			var wobble := perp * (sin(h * 2.31) * wr * 0.28 + cos(h * 0.97) * wr * 0.14)
+			var at := a.lerp(b, t) + wobble
+			var shade := Color("216d8a").lerp(Color("8a5c94"), 0.5 + 0.42 * sin(h * 0.63))
+			var rad := wr * (0.94 + 0.28 * absf(sin(h * 1.47)))
+			_rock(at, rad, shade, h * 0.61, h * 0.13)
+			# Asymmetric coral clusters & barnacle buds clinging to each boulder.
+			var buds := 2 + (int(absf(h)) % 3)
+			for j in buds:
+				var bh := h + float(j) * 3.17
+				var side_ang := bh * 2.39
+				var bud_r := rad * (0.20 + 0.24 * absf(sin(bh * 1.3)))
+				var bud_dist := rad * (0.64 + 0.22 * absf(cos(bh)))
+				var bud_shade := shade.lerp(Color("42a4b0") if j % 2 == 0 else Color("a172a8"), 0.35)
+				_rock(at + Vector2.from_angle(side_ang) * bud_dist, bud_r, bud_shade, side_ang, bh * 0.07)
+		wall_idx += 1
+
+	# Bioluminescent sanctuary goal ring
+	var goal: Dictionary = puz.goal
+	var g_pos: Vector2 = goal.pos
+	var g_size: float = float(goal.radius) * 2.65
+	goal_mesh.visible = true
+	goal_mesh.position = Vector3(g_pos.x, -g_pos.y, 4.0)
+	goal_mesh.scale = Vector3(g_size, g_size, 1.0)
+	var hold_ratio := clampf(float(puz.get("solve_hold", 0.0)) / Puzzle.SOLVE_HOLD, 0.0, 1.0)
+	goal_mat.set_shader_parameter("hold_ratio", hold_ratio)
+	goal_mat.set_shader_parameter("solved", 1.0 if puz.get("solved", false) else 0.0)
+
+	# Sculpted optical amber-coral T-shape relic (exact smooth capsules)
+	var piece: Dictionary = puz.piece
+	var p_pos: Vector2 = piece.pos
+	var cap_r: float = float(piece.get("radius", 30.0))
+	var caps_arr := PackedVector4Array()
+	var max_extent := 64.0
+	for c: Vector4 in piece.capsules:
+		caps_arr.append(c)
+		max_extent = maxf(max_extent, Vector2(c.x, c.y).length() + cap_r)
+		max_extent = maxf(max_extent, Vector2(c.z, c.w).length() + cap_r)
+	var cap_count := mini(4, caps_arr.size())
+	caps_arr.resize(4)
+	var box_dim := (max_extent + 72.0) * 2.0
+	relic_mesh.visible = true
+	relic_mesh.position = Vector3(p_pos.x, -p_pos.y, 48.0)
+	relic_mesh.scale = Vector3(box_dim, box_dim, 1.0)
+	relic_mat.set_shader_parameter("capsules", caps_arr)
+	relic_mat.set_shader_parameter("capsule_count", cap_count)
+	relic_mat.set_shader_parameter("capsule_radius", cap_r)
+	relic_mat.set_shader_parameter("box_size", Vector2(box_dim, box_dim))
+	relic_mat.set_shader_parameter("angle", float(piece.angle))
+	relic_mat.set_shader_parameter("seed", float(puz.get("id", 1)) * 1.37)
+	relic_mat.set_shader_parameter("pigment", Color("d87a3a"))
+	relic_mat.set_shader_parameter("radius", cap_r)
+	relic_mat.set_shader_parameter("viewport_span", span / zoom)
+	relic_mat.set_shader_parameter("defocus", minf(1.0, absf(1.0 - focus) * 0.61))
+	relic_mat.set_shader_parameter("push_local", piece.get("push_point", p_pos) - p_pos)
+	relic_mat.set_shader_parameter("push_energy", float(piece.get("push_energy", 0.0)))
+	relic_mat.set_shader_parameter("solved", 1.0 if puz.get("solved", false) else 0.0)
+	relic_mat.set_shader_parameter("source", (lamp - p_pos) / cap_r)
+	relic_mat.set_shader_parameter("radiance", intensity)
+
+
 func _focus_lens(me: Dictionary):
 	lens.size = span
 	optics.set_shader_parameter("span", span)
@@ -191,6 +300,10 @@ func _focus_lens(me: Dictionary):
 	optics.set_shader_parameter("eye", screen(me.pos))
 	optics.set_shader_parameter("depth", focus)
 	optics.set_shader_parameter("focus_kick", minf(absf(focus - me.z), 1.))
+	var v_rad := 0.0
+	if state.has("puzzle") and me.get("role", Puzzle.ROLE_THRUSTER) == Puzzle.ROLE_THRUSTER:
+		v_rad = 350.0 + 90.0 * me.get("glow", 0.0)
+	optics.set_shader_parameter("vision_radius", v_rad)
 	var subjects := PackedVector4Array()
 	for b in state.players.values() + state.segments.values():
 		var pt := screen(b.pos)
@@ -210,6 +323,8 @@ func present(snapshot: Dictionary, player: int, dt: float):
 	_prepare(state, me, dt)
 	used = 0
 	_draw_reef()
+	_draw_puzzle()
+	puzzle_view.present(self)
 	cells.present(self, dt)
 	for n in range(used, pool.size()):
 		pool[n].visible = false

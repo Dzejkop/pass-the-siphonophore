@@ -8,6 +8,7 @@ uniform vec4 subjects[10];
 uniform int count;
 uniform float zoom;
 uniform float focus_kick;
+uniform float vision_radius = 0.0;
 
 float noise(vec2 p) {
 	return fract(52.982*fract(dot(p,vec2(.06711056,.00583715))));
@@ -36,6 +37,11 @@ void fragment(){
 	vec3 bloom=max(vec3(0.),g1-.57)*.245+max(vec3(0.),g2-.41)*.25+max(vec3(0.),g3-.29)*.28;
 	vec3 col=scene+bloom*(1.-scene);
 	col*=1.-smoothstep(.24,.92,edge)*.62;
+	if(vision_radius>1.){
+		float world_dist=length(pt-eye)/max(zoom,.001);
+		float shroud=smoothstep(vision_radius*.58,vision_radius*1.12,world_dist);
+		col=mix(col,col*.06+bloom*.22,shroud);
+	}
 	col=col*vec3(.99,1.02,1.05);
 	col+=.012*(noise(FRAGCOORD.xy+floor(TIME*12.))-.5);
 	COLOR=vec4(col,1.);
